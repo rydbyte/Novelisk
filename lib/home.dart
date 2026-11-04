@@ -1,9 +1,13 @@
 import 'dart:typed_data';
+import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:docman/docman.dart';
-import 'package:epubx/epubx.dart' as epub;
-import 'package:image/image.dart' as img;
+import 'package:archive/archive.dart';
+import 'package:xml/xml.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 
 import 'settings.dart';
 import 'reader.dart';
@@ -18,16 +22,95 @@ class Book {
 
 final List<Book> books = [];
 
+Uint8List? extractCover(Uint8List bytes) {
+  try {
+    final files = {
+      for (final f in ZipDecoder()
+          .decodeBytes(bytes)
+          .files)
+        if (f.isFile) f.name.toLowerCase(): f,
+    };
+    String text(String p) =>
+        String.fromCharCodes(files[p.toLowerCase()]!.content as List<int>);
+
+    final opfPath = XmlDocument
+        .parse(text('META-INF/container.xml'))
+        .findAllElements('rootfile')
+        .first
+        .getAttribute('full-path')!;
+    final dir = opfPath.contains('/') ? opfPath.substring(
+        0, opfPath.lastIndexOf('/') + 1) : '';
+    final opf = XmlDocument.parse(text(opfPath));
+
+    final items = opf.findAllElements('item').toList();
+    String? href;
+    for (final i in items) {
+      if ((i.getAttribute('properties') ?? '').contains('cover-image'))
+        href = i.getAttribute('href');
+    }
+    if (href == null) {
+      final id = opf
+          .findAllElements('meta')
+          .where((m) => m.getAttribute('name') == 'cover')
+          .map((m) => m.getAttribute('content'))
+          .firstOrNull;
+      for (final i in items) {
+        if (i.getAttribute('id') == id) href = i.getAttribute('href');
+      }
+    }
+    final isImg = RegExp(r'\.(jpe?g|png|gif|webp)$', caseSensitive: false);
+    final candidates = [
+      ...?href == null ? null : [href],
+      ...items.map((i) => i.getAttribute('href') ?? '')
+          .where((h) => isImg.hasMatch(h) && h.toLowerCase().contains('cover')),
+      ...items.map((i) => i.getAttribute('href') ?? '').where(isImg.hasMatch),
+    ];
+    for (final h in candidates) {
+      final f = files[Uri.decodeFull('$dir$h').toLowerCase()];
+      if (f != null) return Uint8List.fromList(f.content as List<int>);
+    }
+  } catch (_) {}
+  return null;
+}
+
+Future<File> _getCoverFile(String docUri) async {
+  final dir = await getApplicationDocumentsDirectory();
+  final coverDir = Directory('${dir.path}/covers');
+  if (!await coverDir.exists()) {
+    await coverDir.create(recursive: true);
+  }
+  return File('${coverDir.path}/${docUri.hashCode}.jpg');
+}
+
 Future<Uint8List?> loadCover(DocumentFile doc) async {
   try {
+    final coverFile = await _getCoverFile(doc.uri);
+
+    // 1. Instant load from disk cache if already extracted before!
+    if (await coverFile.exists()) {
+      return await coverFile.readAsBytes();
+    }
+
+    // 2. Otherwise extract from EPUB and save to disk for future restarts
     final file = await doc.cache();
     if (file == null) return null;
-    final book = await epub.EpubReader.readBook(await file.readAsBytes());
-    final cover = book.CoverImage;
-    if (cover == null) return null;
-    return Uint8List.fromList(img.encodePng(cover));
+
+    final raw = await compute(extractCover, await file.readAsBytes());
+    if (raw == null) return null;
+
+    final compressed = await FlutterImageCompress.compressWithList(
+      raw,
+      minWidth: 300,
+      minHeight: 450,
+      quality: 80,
+      format: CompressFormat.jpeg,
+    );
+
+    await coverFile.writeAsBytes(compressed); // Save to disk cache
+
+    return compressed;
   } catch (_) {
-    return null; // fall back to the placeholder icon
+    return null;
   }
 }
 
@@ -140,17 +223,7 @@ class _HomePage extends State<HomePage> {
                   ),
                   child: InkWell(
                     onTap: () async {
-                      final file = await book.doc.cache();
-                      if (!context.mounted) return;
-                      if (file == null) {
-                        return;
-                      }
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => ReaderPage(file: file),
-                        ),
-                      );
+                      const BottomSheetExample();
                     },
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -208,6 +281,42 @@ class _HomePage extends State<HomePage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class BottomSheetExample extends StatelessWidget {
+  const BottomSheetExample({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ElevatedButton(
+        child: const Text('showModalBottomSheet'),
+        onPressed: () {
+          showModalBottomSheet<void>(
+            context: context,
+            builder: (BuildContext context) {
+              return SizedBox(
+                height: 200,
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: .center,
+                    mainAxisSize: .min,
+                    children: <Widget>[
+                      const Text('Modal BottomSheet'),
+                      ElevatedButton(
+                        child: const Text('Close BottomSheet'),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }
