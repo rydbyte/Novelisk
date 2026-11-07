@@ -1,24 +1,15 @@
-import 'package:ereader/settings.dart';
 import 'package:flutter/material.dart';
-import 'package:docman/docman.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'home.dart';
+import 'theme.dart';
+import 'pages/home.dart';
+import 'pages/settings.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  final savedUri = prefs.getString('selectedDirectory');
-  if (savedUri != null) {
-    try {
-      final directory = await DocumentFile.fromUri(savedUri);
-      if (directory != null) {
-        selectedDirectory.value = directory;
-      }
-    } catch (e) {
-      debugPrint('Failed to restore folder: $e');
-    }
-  }
+  darkMode.value = prefs.getBool('darkMode') ?? true;
+  font.value = prefs.getString('font') ?? 'DroidSans';
 
   runApp(const MyApp());
 }
@@ -28,39 +19,16 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final darkScheme = ColorScheme.fromSeed(
-      seedColor: Colors.black,
-      brightness: Brightness.dark,
-    );
-    final lightScheme = ColorScheme.fromSeed(
-      seedColor: Colors.black,
-      brightness: Brightness.light,
-    );
-
-    return ValueListenableBuilder<bool>(
-      valueListenable: darkMode,
-      builder: (context, mode, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([darkMode, font]),
+      builder: (context, _) {
         return MaterialApp(
-          home: const HomePage(),
+          home: const Home(),
           title: 'Novelisk',
           debugShowCheckedModeBanner: false,
-          themeMode: mode ? ThemeMode.dark : ThemeMode.light,
-          theme: ThemeData(
-            colorScheme: lightScheme,
-            fontFamily: 'DroidSans',
-            appBarTheme: AppBarTheme(
-              scrolledUnderElevation: 0,
-              backgroundColor: lightScheme.surface,
-            ),
-          ),
-          darkTheme: ThemeData(
-            colorScheme: darkScheme,
-            fontFamily: 'DroidSans',
-            appBarTheme: AppBarTheme(
-              scrolledUnderElevation: 0,
-              backgroundColor: darkScheme.surface,
-            ),
-          ),
+          themeMode: darkMode.value ? ThemeMode.dark : ThemeMode.light,
+          theme: buildTheme(Brightness.light, font.value),
+          darkTheme: buildTheme(Brightness.dark, font.value),
         );
       },
     );

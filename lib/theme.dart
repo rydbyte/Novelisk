@@ -1,0 +1,14 @@
+import 'package:flutter/material.dart';
+
+ThemeData buildTheme(Brightness brightness, String? fontFamily) {
+  const seed = Colors.deepPurple;
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: brightness),
+    fontFamily: fontFamily,
+    appBarTheme: const AppBarTheme(scrolledUnderElevation: 0),
+    navigationBarTheme: const NavigationBarThemeData(
+      labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
+    ),
+  );
+}
