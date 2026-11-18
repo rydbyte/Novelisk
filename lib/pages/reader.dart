@@ -1,16 +1,19 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:epubx/epubx.dart' hide Image;
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:analog_clock/analog_clock.dart';
 
 class Reader extends StatefulWidget {
-  const Reader({super.key, required this.path});
+  const Reader({super.key, required this.path, required this.cover});
 
   final String path;
+  final Uint8List? cover;
 
   @override
   State<Reader> createState() => _Reader();
@@ -19,12 +22,9 @@ class Reader extends StatefulWidget {
 class _Reader extends State<Reader> {
   EpubBook? _book;
   PageController _pageController = PageController();
-  final ScrollController _scrollController = ScrollController();
   SharedPreferences? _prefs;
   int _selectedIndex = 0;
-  double _scrollOffset = 0.0;
   Timer? _saveDebounce;
-  bool _restoring = true;
 
   Future<void> _loadBook() async {
     await _initPrefs();
@@ -70,36 +70,13 @@ class _Reader extends State<Reader> {
         _book = book;
       });
     }
-
-    _restoreScroll(_scrollOffset);
   }
 
   Future<void> _initPrefs() async {
     _prefs = await SharedPreferences.getInstance();
     _selectedIndex = _prefs!.getInt('page_${widget.path}') ?? 0;
-    _scrollOffset =
-        _prefs!.getDouble('scroll_${widget.path}_$_selectedIndex') ?? 0.0;
-    // create the PageController at the saved page so the right page builds first
     _pageController.dispose();
     _pageController = PageController(initialPage: _selectedIndex);
-  }
-
-  void _restoreScroll(double offset, [int attempts = 0]) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (_scrollController.hasClients) {
-        final max = _scrollController.position.maxScrollExtent;
-        if (offset <= max || attempts >= 20) {
-          _scrollController.jumpTo(offset.clamp(0.0, max));
-          _restoring = false;
-          return;
-        }
-      } else if (attempts >= 20) {
-        _restoring = false;
-        return;
-      }
-      _restoreScroll(offset, attempts + 1); // content not tall enough yet
-    });
   }
 
   void onPageChanged(int index) {
@@ -108,103 +85,165 @@ class _Reader extends State<Reader> {
   }
 
   @override
-  initState() {
+  void initState() {
     super.initState();
     _loadBook();
-
-    _scrollController.addListener(() {
-      if (_restoring || !_scrollController.hasClients) return;
-      final index = _selectedIndex;
-      final offset = _scrollController.offset;
-      _saveDebounce?.cancel();
-      _saveDebounce = Timer(const Duration(milliseconds: 300), () {
-        _prefs?.setDouble('scroll_${widget.path}_$index', offset);
-      });
-    });
   }
 
   @override
   void dispose() {
     _saveDebounce?.cancel();
     _pageController.dispose();
-    _scrollController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_book == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-
-    return DefaultTabController(
-      initialIndex: 0,
-      length: _book!.Chapters?.length ?? 0,
-      child: Scaffold(
-        body: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTapDown: (details) {},
-          child: PageView.builder(
-            onPageChanged: onPageChanged,
-            controller: _pageController,
-            allowImplicitScrolling: true,
-            itemCount: _book!.Chapters?.length,
-            itemBuilder: (BuildContext context, int index) {
-              final chapter = _book?.Chapters![index];
-
-              return SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20.0,
-                  vertical: 30,
-                ),
-                controller: index == _selectedIndex ? _scrollController : null,
-                child: HtmlWidget(
-                  chapter?.HtmlContent ?? '',
-                  buildAsync: false,
-                  renderMode: RenderMode.column,
-                  customWidgetBuilder: (element) {
-                    if (element.localName == 'title' ||
-                        element.localName == 'head') {
-                      return const SizedBox.shrink();
-                    }
-
-                    final src = element.attributes['src'];
-                    if (src != null && src.startsWith('http')) {
-                      return CachedNetworkImage(
-                        imageUrl: src,
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 600),
+      switchInCurve: Curves.easeOut,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (Widget child, Animation<double> animation) {
+        return FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 1.08, end: 1.0).animate(animation),
+            child: child,
+          ),
+        );
+      },
+      child: _book == null
+          ? Scaffold(
+              key: const ValueKey('loading_cover'),
+              body: Center(
+                child: widget.cover != null
+                    ? Image.memory(
+                        widget.cover!,
                         fit: BoxFit.contain,
-                        placeholder: (_, _) => const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Center(child: CircularProgressIndicator()),
+                        cacheWidth: 500,
+                      )
+                    : const CircularProgressIndicator(),
+              ),
+            )
+          : DefaultTabController(
+              key: const ValueKey('reader_content'),
+              initialIndex: 0,
+              length: _book!.Chapters?.length ?? 0,
+              child: Scaffold(
+                body: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTapDown: (details) {},
+                  child: PageView.builder(
+                    onPageChanged: onPageChanged,
+                    controller: _pageController,
+                    allowImplicitScrolling: true,
+                    itemCount: _book!.Chapters?.length,
+                    itemBuilder: (BuildContext context, int index) {
+                      final chapter = _book?.Chapters![index];
+                      final savedScroll =
+                          _prefs?.getDouble('scroll_${widget.path}_$index') ??
+                          0.0;
+
+                      return PrimaryScrollController(
+                  controller: ScrollController(
+                    initialScrollOffset: savedScroll,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20.0),
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: (scrollNotification) {
+                        if (scrollNotification
+                        is ScrollUpdateNotification &&
+                            scrollNotification.dragDetails != null) {
+                          final offset =
+                              scrollNotification.metrics.pixels;
+
+                          _saveDebounce?.cancel();
+                          _saveDebounce = Timer(
+                            const Duration(milliseconds: 300),
+                                () {
+                              _prefs?.setDouble(
+                                'scroll_${widget.path}_$index',
+                                offset,
+                              );
+                            },
+                          );
+                        }
+                        return false;
+                      },
+                      child: HtmlWidget(
+                        chapter?.HtmlContent ?? '',
+                        buildAsync: true,
+                        renderMode: RenderMode.listView,
+                        customWidgetBuilder: (element) {
+                          if (element.localName == 'title' ||
+                              element.localName == 'head') {
+                            return const SizedBox.shrink();
+                          }
+
+                                final src = element.attributes['src'];
+                                if (src != null && src.startsWith('http')) {
+                                  return CachedNetworkImage(
+                                    imageUrl: src,
+                                    fit: BoxFit.contain,
+                                    placeholder: (_, _) => const Padding(
+                                      padding: EdgeInsets.all(24),
+                                      child: Center(
+                                        child: CircularProgressIndicator(),
+                                      ),
+                                    ),
+                                    errorWidget: (_, _, _) =>
+                                        const Icon(Icons.broken_image),
+                                  );
+                                }
+                                return null;
+                              },
+                            ),
+                          ),
                         ),
-                        errorWidget: (_, _, _) =>
-                            const Icon(Icons.broken_image),
                       );
-                    }
-                    return null;
-                  },
+                    },
+                  ),
                 ),
-              );
-            },
-          ),
-        ),
-        bottomNavigationBar: BottomAppBar(
-          elevation: 0,
-          height: 39,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('89%'),
-              Text(
-                '${_selectedIndex + 1}/${_book!.Chapters!.length.toString()}',
+                bottomNavigationBar: BottomAppBar(
+                  elevation: 0,
+                  height: 40,
+                  color: Theme.of(context).colorScheme.surface,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      AnalogClock(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            width: 1.0,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                          color: Colors.transparent,
+                          shape: BoxShape.circle,
+                        ),
+                        width: 20.0,
+                        isLive: true,
+                        hourHandColor: Theme.of(context).colorScheme.onSurface,
+                        minuteHandColor: Theme.of(context)
+                            .colorScheme
+                            .onSurface,
+                        digitalClockColor: Theme.of(context)
+                            .colorScheme
+                            .onSurface,
+                        showSecondHand: true,
+                        showNumbers: false,
+                        showDigitalClock: false,
+                        numberColor: Theme.of(context).colorScheme.onSurface,
+                      ),
+                      Text('${_selectedIndex + 1}'),
+                      Text(
+                        '${((_selectedIndex + 1) / _book!.Chapters!.length * 100).round()}%',
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              Text(
-                '${((_selectedIndex + 1) / _book!.Chapters!.length * 100).round().toString()}%',
-              ),
-            ],
-          ),
-        ),
-      ),
+            ),
     );
   }
 }

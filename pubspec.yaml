@@ -11,14 +11,15 @@ dependencies:
   flutter:
     sdk: flutter
   provider: ^6.1.5+1
-  path_provider: ^2.1.2
-  http: ^1.2.0
+  path_provider: ^2.1.6
+  http: ^1.6.0
   cupertino_icons: ^1.0.9
   shared_preferences: ^2.5.6
-  receive_sharing_intent: ^1.8.0
-  permission_handler: ^11.3.1
-  flutter_widget_from_html: ^0.15.3
-  cached_network_image: ^3.4.1
+  receive_sharing_intent: ^1.9.0
+  permission_handler: ^13.0.2
+  flutter_widget_from_html: ^0.17.4
+  analog_clock: ^0.1.1
+  cached_network_image: ^4.0.7
   epubx: ^4.0.0
 
 dev_dependencies:
@@ -39,3 +40,6 @@ flutter:
     - family: MonoFur
       fonts:
         - asset: assets/fonts/MonofurNerdFontMono-Regular.ttf
+    - family: Nerdwand
+      fonts:
+        - asset: assets/fonts/NerdwandMono-Book.otf

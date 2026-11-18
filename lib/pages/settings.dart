@@ -40,10 +40,9 @@ class _Settings extends State<Settings> {
                 value: value,
                 items: const [
                   DropdownMenuItem(
-                    value: 'DroidSans',
-                    child: Text('DroidSans'),
-                  ),
+                      value: 'DroidSans', child: Text('DroidSans')),
                   DropdownMenuItem(value: 'MonoFur', child: Text('MonoFur')),
+                  DropdownMenuItem(value: 'Nerdwand', child: Text('Nerdwand'))
                 ],
                 onChanged: (value) async {
                   font.value = value;

@@ -26,9 +26,8 @@ class MyApp extends StatelessWidget {
           home: const Home(),
           title: 'Novelisk',
           debugShowCheckedModeBanner: false,
-          themeMode: darkMode.value ? ThemeMode.dark : ThemeMode.light,
-          theme: buildTheme(Brightness.light, font.value),
-          darkTheme: buildTheme(Brightness.dark, font.value),
+          theme: buildTheme(
+              darkMode.value ? Brightness.dark : Brightness.light, font.value),
         );
       },
     );
