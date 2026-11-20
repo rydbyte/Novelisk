@@ -24,6 +24,7 @@ class _Reader extends State<Reader> {
   PageController _pageController = PageController();
   SharedPreferences? _prefs;
   int _selectedIndex = 0;
+  bool _on = false;
   Timer? _saveDebounce;
 
   Future<void> _loadBook() async {
@@ -130,80 +131,110 @@ class _Reader extends State<Reader> {
               initialIndex: 0,
               length: _book!.Chapters?.length ?? 0,
               child: Scaffold(
-                body: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTapDown: (details) {},
-                  child: PageView.builder(
-                    onPageChanged: onPageChanged,
-                    controller: _pageController,
-                    allowImplicitScrolling: true,
-                    itemCount: _book!.Chapters?.length,
-                    itemBuilder: (BuildContext context, int index) {
-                      final chapter = _book?.Chapters![index];
-                      final savedScroll =
-                          _prefs?.getDouble('scroll_${widget.path}_$index') ??
-                          0.0;
-
-                      return PrimaryScrollController(
-                  controller: ScrollController(
-                    initialScrollOffset: savedScroll,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                    child: NotificationListener<ScrollNotification>(
-                      onNotification: (scrollNotification) {
-                        if (scrollNotification
-                        is ScrollUpdateNotification &&
-                            scrollNotification.dragDetails != null) {
-                          final offset =
-                              scrollNotification.metrics.pixels;
-
-                          _saveDebounce?.cancel();
-                          _saveDebounce = Timer(
-                            const Duration(milliseconds: 300),
-                                () {
-                              _prefs?.setDouble(
-                                'scroll_${widget.path}_$index',
-                                offset,
-                              );
-                            },
-                          );
-                        }
-                        return false;
+                body: Stack(
+                  children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onDoubleTap: () {
+                        setState(() {
+                          _on = !_on;
+                        });
                       },
-                      child: HtmlWidget(
-                        chapter?.HtmlContent ?? '',
-                        buildAsync: true,
-                        renderMode: RenderMode.listView,
-                        customWidgetBuilder: (element) {
-                          if (element.localName == 'title' ||
-                              element.localName == 'head') {
-                            return const SizedBox.shrink();
-                          }
+                      child: PageView.builder(
+                        onPageChanged: onPageChanged,
+                        controller: _pageController,
+                        allowImplicitScrolling: true,
+                        itemCount: _book!.Chapters?.length,
+                        itemBuilder: (BuildContext context, int index) {
+                          final chapter = _book?.Chapters![index];
+                          final savedScroll =
+                              _prefs?.getDouble(
+                                'scroll_${widget.path}_$index',
+                              ) ??
+                              0.0;
 
-                                final src = element.attributes['src'];
-                                if (src != null && src.startsWith('http')) {
-                                  return CachedNetworkImage(
-                                    imageUrl: src,
-                                    fit: BoxFit.contain,
-                                    placeholder: (_, _) => const Padding(
-                                      padding: EdgeInsets.all(24),
-                                      child: Center(
-                                        child: CircularProgressIndicator(),
-                                      ),
-                                    ),
-                                    errorWidget: (_, _, _) =>
-                                        const Icon(Icons.broken_image),
-                                  );
-                                }
-                                return null;
-                              },
+                          return PrimaryScrollController(
+                            controller: ScrollController(
+                              initialScrollOffset: savedScroll,
                             ),
-                          ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20.0,
+                              ),
+                              child: NotificationListener<ScrollNotification>(
+                                onNotification: (scrollNotification) {
+                                  if (scrollNotification
+                                          is ScrollUpdateNotification &&
+                                      scrollNotification.dragDetails != null) {
+                                    final offset =
+                                        scrollNotification.metrics.pixels;
+
+                                    _saveDebounce?.cancel();
+                                    _saveDebounce = Timer(
+                                      const Duration(milliseconds: 300),
+                                      () {
+                                        _prefs?.setDouble(
+                                          'scroll_${widget.path}_$index',
+                                          offset,
+                                        );
+                                      },
+                                    );
+                                  }
+                                  return false;
+                                },
+                                child: HtmlWidget(
+                                  chapter?.HtmlContent ?? '',
+                                  buildAsync: true,
+                                  renderMode: RenderMode.listView,
+                                  customWidgetBuilder: (element) {
+                                    if (element.localName == 'title' ||
+                                        element.localName == 'head') {
+                                      return const SizedBox.shrink();
+                                    }
+
+                                    final src = element.attributes['src'];
+                                    if (src != null && src.startsWith('http')) {
+                                      return CachedNetworkImage(
+                                        imageUrl: src,
+                                        fit: BoxFit.contain,
+                                        placeholder: (_, _) => const Padding(
+                                          padding: EdgeInsets.all(24),
+                                          child: Center(
+                                            child: CircularProgressIndicator(),
+                                          ),
+                                        ),
+                                        errorWidget: (_, _, _) =>
+                                            const Icon(Icons.broken_image),
+                                      );
+                                    }
+                                    return null;
+                                  },
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: AnimatedSlide(
+                        offset: _on ? const Offset(0, 0) : const Offset(0, -2),
+                        duration: const Duration(milliseconds: 250),
+                        curve: Curves.easeInOut,
+                        child: AppBar(
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .surface,
+                          title: Text(_book?.Title ?? ''),
+                          elevation: 0,
+                          scrolledUnderElevation: 0,
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    ),
+                  ],
                 ),
                 bottomNavigationBar: BottomAppBar(
                   elevation: 0,
