@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -28,24 +29,9 @@ Future<void> toggleBottom(String name, bool toggle, String type) async {
   await prefs.setStringList(type, list);
 }
 
-Future<List<String>> loadFavourites() async {
+Future<List<String>> loadStatus(String status) async {
   final prefs = await SharedPreferences.getInstance();
-  return prefs.getStringList('favourites') ?? [];
-}
-
-Future<List<String>> loadPlans() async {
-  final prefs = await SharedPreferences.getInstance();
-  return prefs.getStringList('plans') ?? [];
-}
-
-Future<List<String>> loadReading() async {
-  final prefs = await SharedPreferences.getInstance();
-  return prefs.getStringList('reading') ?? [];
-}
-
-Future<List<String>> loadCompleted() async {
-  final prefs = await SharedPreferences.getInstance();
-  return prefs.getStringList('completed') ?? [];
+  return prefs.getStringList(status) ?? [];
 }
 
 Uint8List? _coverFromZip(Archive archive) {
@@ -254,25 +240,63 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
   String _isOnLowerTab = '';
 
   final Map<String, dynamic> _descriptionCache = {};
+  final List<String> _sites = ['novelRoll', 'lnori'];
   late final Future<List<BookInfo>> _bookList;
   late final List _favouritesList;
   late final List _planningList;
   late final List _readingList;
   late final List _completedList;
+  late final List _droppedList;
   final PageController _controller = PageController(initialPage: 1);
 
   Future<void> _initBottomLists() async {
-    final favs = await loadFavourites();
-    final plans = await loadPlans();
-    final reading = await loadReading();
-    final completed = await loadCompleted();
+    final favs = await loadStatus('favourites');
+    final plans = await loadStatus('plans');
+    final reading = await loadStatus('reading');
+    final completed = await loadStatus('completed');
+    final dropped = await loadStatus('dropped');
     if (mounted) {
       setState(() {
         _favouritesList = favs;
         _planningList = plans;
         _readingList = reading;
         _completedList = completed;
+        _droppedList = dropped;
       });
+    }
+  }
+
+  Future<void> _updateBookStatus(
+    String title,
+    String targetStatus,
+    StateSetter setSheetState,
+  ) async {
+    final statusMap = {
+      'plans': _planningList,
+      'reading': _readingList,
+      'completed': _completedList,
+      'dropped': _droppedList,
+    };
+
+    final isAlreadyInTarget = statusMap[targetStatus]!.contains(title);
+
+    setState(() {
+      for (final entry in statusMap.entries) {
+        if (entry.key == targetStatus && !isAlreadyInTarget) {
+          if (!entry.value.contains(title)) {
+            entry.value.add(title);
+          }
+        } else {
+          entry.value.remove(title);
+        }
+      }
+    });
+
+    setSheetState(() {});
+
+    for (final statusKey in statusMap.keys) {
+      final shouldContain = statusKey == targetStatus && !isAlreadyInTarget;
+      await toggleBottom(title, shouldContain, statusKey);
     }
   }
 
@@ -320,694 +344,731 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
       initialIndex: 1,
       length: 3,
       child: Scaffold(
-        appBar: AppBar(
-          title: SearchBar(
-            hintText: 'Search...',
-            leading: const Icon(Icons.search_outlined),
-            onChanged: (value) {
-              setState(() {
-                _searchQuery = value;
-              });
-            },
-          ),
-          actions: [
-            IconButton(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const Settings()),
+        extendBodyBehindAppBar: true,
+        appBar: PreferredSize(
+          preferredSize: const Size(double.infinity, 56.0),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20.0),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 13, sigmaY: 7),
+              child: AppBar(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20.0),
+                ),
+                leading: const SizedBox(width: 48),
+                title: SearchBar(
+                  constraints: const BoxConstraints(
+                    minWidth: 230.0,
+                    maxWidth: 230.0,
+                    minHeight: 40.0,
+                    maxHeight: 40.0,
+                  ),
+                  padding: const WidgetStatePropertyAll<EdgeInsets>(
+                    EdgeInsets.symmetric(horizontal: 12.0),
+                  ),
+                  hintText: 'Search...',
+                  leading: const Icon(Icons.search_outlined),
+                  onChanged: (value) {
+                    setState(() {
+                      _searchQuery = value;
+                    });
+                  },
+                ),
+                actions: [
+                  IconButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const Settings()),
+                    ),
+                    icon: const Icon(Icons.settings_outlined),
+                  ),
+                ],
               ),
-              icon: const Icon(Icons.settings_outlined),
             ),
-          ],
+          ),
         ),
         body: PageView(
           onPageChanged: onPageChanged,
           controller: _controller,
           children: [
-            Column(
+            Stack(
               children: [
-                Expanded(
-                  child: FutureBuilder<List<BookInfo>>(
-                    future: _bookList,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const Center(child: CircularProgressIndicator());
+                FutureBuilder<List<BookInfo>>(
+                  future: _bookList,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+
+                    if (snapshot.hasError ||
+                        !snapshot.hasData ||
+                        snapshot.data!.isEmpty) {
+                      return const Center(child: Text('No books found'));
+                    }
+
+                    List<BookInfo> books = snapshot.data!;
+
+                    if (_searchQuery != '') {
+                      books = snapshot.data!.where((book) {
+                        return book.title.toLowerCase().contains(
+                          _searchQuery.toLowerCase(),
+                        );
+                      }).toList();
+                    }
+
+                    if (_isOnLowerTab == 'favourites') {
+                      if (_favouritesList.isEmpty) {
+                        return const Center(child: Text('No Favourites Yet'));
                       }
+                      books = snapshot.data!.where((book) {
+                        return _favouritesList.contains(book.title);
+                      }).toList();
+                    }
 
-                      if (snapshot.hasError ||
-                          !snapshot.hasData ||
-                          snapshot.data!.isEmpty) {
-                        return const Center(child: Text('No books found'));
+                    if (_isOnLowerTab == 'plans') {
+                      if (_planningList.isEmpty) {
+                        return const Center(child: Text('Nothing Planned Yet'));
                       }
+                      books = snapshot.data!.where((book) {
+                        return _planningList.contains(book.title);
+                      }).toList();
+                    }
 
-                      List<BookInfo> books = snapshot.data!;
-
-                      if (_searchQuery != '') {
-                        books = snapshot.data!.where((book) {
-                          return book.title.toLowerCase().contains(
-                            _searchQuery.toLowerCase(),
-                          );
-                        }).toList();
+                    if (_isOnLowerTab == 'reading') {
+                      if (_readingList.isEmpty) {
+                        return const Center(
+                          child: Text('Not Reading Anything Yet'),
+                        );
                       }
+                      books = snapshot.data!.where((book) {
+                        return _readingList.contains(book.title);
+                      }).toList();
+                    }
 
-                      if (_isOnLowerTab == 'favourites') {
-                        if (_favouritesList.isEmpty) {
-                          return const Center(child: Text('No Favourites Yet'));
-                        }
-                        books = snapshot.data!.where((book) {
-                          return _favouritesList.contains(book.title);
-                        }).toList();
+                    if (_isOnLowerTab == 'completed') {
+                      if (_completedList.isEmpty) {
+                        return const Center(
+                          child: Text('Nothing Completed Yet'),
+                        );
                       }
+                      books = snapshot.data!.where((book) {
+                        return _completedList.contains(book.title);
+                      }).toList();
+                    }
 
-                      if (_isOnLowerTab == 'planning') {
-                        if (_planningList.isEmpty) {
-                          return const Center(
-                            child: Text('Nothing Planned Yet'),
-                          );
-                        }
-                        books = snapshot.data!.where((book) {
-                          return _planningList.contains(book.title);
-                        }).toList();
+                    if (_isOnLowerTab == 'dropped') {
+                      if (_droppedList.isEmpty) {
+                        return const Center(child: Text('Nothing Dropped Yet'));
                       }
+                      books = snapshot.data!.where((book) {
+                        return _droppedList.contains(book.title);
+                      }).toList();
+                    }
 
-                      if (_isOnLowerTab == 'reading') {
-                        if (_readingList.isEmpty) {
-                          return const Center(
-                            child: Text('Not Reading Anything Yet'),
-                          );
-                        }
-                        books = snapshot.data!.where((book) {
-                          return _readingList.contains(book.title);
-                        }).toList();
-                      }
-
-                      if (_isOnLowerTab == 'completed') {
-                        if (_completedList.isEmpty) {
-                          return const Center(
-                            child: Text('Nothing Completed Yet'),
-                          );
-                        }
-                        books = snapshot.data!.where((book) {
-                          return _completedList.contains(book.title);
-                        }).toList();
-                      }
-
-                      return GridView.builder(
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
-                              childAspectRatio: 0.7,
-                              mainAxisSpacing: 5,
-                            ),
-                        itemCount: books.length,
-                        itemBuilder: (context, index) => Center(
-                          child: Card(
-                            clipBehavior: .hardEdge,
-                            child: InkWell(
-                              onTap: () {
-                                showModalBottomSheet(
-                                  context: context,
-                                  builder: (BuildContext context) {
-                                    return StatefulBuilder(
-                                      builder: (BuildContext context, StateSetter setSheetState) {
-                                        return SizedBox(
-                                          height: 480,
-                                          width: MediaQuery.sizeOf(context)
-                                              .width,
-                                          child: Column(
-                                            spacing: 5,
-                                            mainAxisAlignment: .center,
-                                            mainAxisSize: .min,
-                                            children: [
-                                              Stack(
-                                                children: [
-                                                  Align(
-                                                    alignment: Alignment.center,
-                                                    child: Container(
-                                                      width: 170,
-                                                      height: 240,
-                                                      decoration: BoxDecoration(
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              8.0,
-                                                            ),
-                                                        image:
-                                                            books[index]
-                                                                    .cover !=
-                                                                null
-                                                            ? DecorationImage(
-                                                                image: MemoryImage(
-                                                                  books[index]
-                                                                      .cover!,
-                                                                ),
-                                                                fit: BoxFit
-                                                                    .cover,
-                                                              )
-                                                            : null,
-                                                      ),
-                                                      child:
-                                                          books[index].cover ==
+                    return GridView.builder(
+                      padding: const EdgeInsets.only(
+                        top: 95.0,
+                        left: 8.0,
+                        right: 8.0,
+                        bottom: 65.0,
+                      ),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            childAspectRatio: 0.5,
+                            mainAxisSpacing: 5,
+                          ),
+                      itemCount: books.length,
+                      itemBuilder: (context, index) => Center(
+                        child: Card(
+                          clipBehavior: .hardEdge,
+                          child: InkWell(
+                            onTap: () {
+                              showModalBottomSheet(
+                                context: context,
+                                builder: (BuildContext context) {
+                                  return StatefulBuilder(
+                                    builder: (BuildContext context, StateSetter setSheetState) {
+                                      return SizedBox(
+                                        height: 480,
+                                        width: MediaQuery.sizeOf(context).width,
+                                        child: Column(
+                                          spacing: 5,
+                                          mainAxisAlignment: .center,
+                                          children: [
+                                            Stack(
+                                              children: [
+                                                Align(
+                                                  alignment: Alignment.center,
+                                                  child: Container(
+                                                    width: 170,
+                                                    height: 240,
+                                                    decoration: BoxDecoration(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            8.0,
+                                                          ),
+                                                      image:
+                                                          books[index].cover !=
                                                               null
-                                                          ? const Center(
-                                                              child: Icon(
-                                                                Icons.book,
-                                                                size: 48,
-                                                              ),
+                                                          ? DecorationImage(
+                                                              image:
+                                                                  MemoryImage(
+                                                                    books[index]
+                                                                        .cover!,
+                                                                  ),
+                                                              fit: BoxFit.cover,
                                                             )
                                                           : null,
                                                     ),
+                                                    child:
+                                                        books[index].cover ==
+                                                            null
+                                                        ? const Center(
+                                                            child: Icon(
+                                                              Icons.book,
+                                                              size: 48,
+                                                            ),
+                                                          )
+                                                        : null,
                                                   ),
+                                                ),
 
-                                                  Positioned(
-                                                    top: 0,
-                                                    right: 0,
-                                                    child: PopupMenuButton<String>(
-                                                      icon: const Icon(
-                                                        Icons.more_vert,
+                                                Positioned(
+                                                  top: 0,
+                                                  right: 0,
+                                                  child: PopupMenuButton<String>(
+                                                    icon: const Icon(
+                                                      Icons.more_vert,
+                                                    ),
+                                                    onSelected: (value) async {
+                                                      final title =
+                                                          books[index].title;
+                                                      await _updateBookStatus(
+                                                        title,
+                                                        value,
+                                                        setSheetState,
+                                                      );
+                                                    },
+                                                    itemBuilder: (context) => [
+                                                      PopupMenuItem(
+                                                        value: 'plans',
+                                                        child:
+                                                            _planningList
+                                                                .contains(
+                                                                  books[index]
+                                                                      .title,
+                                                                )
+                                                            ? Row(
+                                                                mainAxisAlignment:
+                                                                    MainAxisAlignment
+                                                                        .spaceBetween,
+                                                                children: [
+                                                                  Text(
+                                                                    'Plan to read',
+                                                                    style: TextStyle(
+                                                                      color: Theme.of(
+                                                                        context,
+                                                                      ).colorScheme.primaryContainer,
+                                                                    ),
+                                                                  ),
+                                                                  const Icon(
+                                                                    Icons.check,
+                                                                    color: Colors
+                                                                        .deepPurple,
+                                                                  ),
+                                                                ],
+                                                              )
+                                                            : const Text(
+                                                                'Plan to read',
+                                                                style: TextStyle(
+                                                                  color: Colors
+                                                                      .white,
+                                                                ),
+                                                              ),
                                                       ),
-                                                      onSelected: (value) async {
-                                                        final title =
-                                                            books[index].title;
+                                                      PopupMenuItem(
+                                                        value: 'reading',
+                                                        child:
+                                                            _readingList
+                                                                .contains(
+                                                                  books[index]
+                                                                      .title,
+                                                                )
+                                                            ? Row(
+                                                                mainAxisAlignment:
+                                                                    MainAxisAlignment
+                                                                        .spaceBetween,
+                                                                children: [
+                                                                  Text(
+                                                                    'Reading',
+                                                                    style: TextStyle(
+                                                                      color: Theme.of(
+                                                                        context,
+                                                                      ).colorScheme.primaryContainer,
+                                                                    ),
+                                                                  ),
+                                                                  const Icon(
+                                                                    Icons.check,
+                                                                    color: Colors
+                                                                        .deepPurple,
+                                                                  ),
+                                                                ],
+                                                              )
+                                                            : const Text(
+                                                                'Reading',
+                                                                style: TextStyle(
+                                                                  color: Colors
+                                                                      .white,
+                                                                ),
+                                                              ),
+                                                      ),
+                                                      PopupMenuItem(
+                                                        value: 'completed',
+                                                        child:
+                                                            _completedList
+                                                                .contains(
+                                                                  books[index]
+                                                                      .title,
+                                                                )
+                                                            ? Row(
+                                                                mainAxisAlignment:
+                                                                    MainAxisAlignment
+                                                                        .spaceBetween,
+                                                                children: [
+                                                                  Text(
+                                                                    'Completed',
+                                                                    style: TextStyle(
+                                                                      color: Theme.of(
+                                                                        context,
+                                                                      ).colorScheme.primaryContainer,
+                                                                    ),
+                                                                  ),
+                                                                  const Icon(
+                                                                    Icons.check,
+                                                                    color: Colors
+                                                                        .deepPurple,
+                                                                  ),
+                                                                ],
+                                                              )
+                                                            : const Text(
+                                                                'Completed',
+                                                                style: TextStyle(
+                                                                  color: Colors
+                                                                      .white,
+                                                                ),
+                                                              ),
+                                                      ),
+                                                      PopupMenuItem(
+                                                        value: 'dropped',
+                                                        child:
+                                                            _droppedList
+                                                                .contains(
+                                                                  books[index]
+                                                                      .title,
+                                                                )
+                                                            ? Row(
+                                                                mainAxisAlignment:
+                                                                    MainAxisAlignment
+                                                                        .spaceBetween,
+                                                                children: [
+                                                                  Text(
+                                                                    'Dropped',
+                                                                    style: TextStyle(
+                                                                      color: Theme.of(
+                                                                        context,
+                                                                      ).colorScheme.primaryContainer,
+                                                                    ),
+                                                                  ),
+                                                                  const Icon(
+                                                                    Icons.check,
+                                                                    color: Colors
+                                                                        .deepPurple,
+                                                                  ),
+                                                                ],
+                                                              )
+                                                            : const Text(
+                                                                'Dropped',
+                                                                style: TextStyle(
+                                                                  color: Colors
+                                                                      .white,
+                                                                ),
+                                                              ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            Text(
+                                              books[index].title,
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                fontSize: 23,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            Text(
+                                              books[index].author,
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w300,
+                                              ),
+                                            ),
+                                            Expanded(
+                                              flex: 1,
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsetsGeometry.only(
+                                                      top: 8.0,
+                                                    ),
+                                                child: SingleChildScrollView(
+                                                  scrollDirection:
+                                                      Axis.vertical,
+                                                  child: FutureBuilder<String>(
+                                                    future: loadDescription(
+                                                      books[index].title,
+                                                      _descriptionCache,
+                                                    ),
+                                                    builder: (context, snapshot) {
+                                                      if (snapshot
+                                                              .connectionState ==
+                                                          ConnectionState
+                                                              .waiting) {
+                                                        return const Center(
+                                                          child: SizedBox(
+                                                            width: 24,
+                                                            height: 24,
+                                                            child:
+                                                                CircularProgressIndicator(
+                                                                  strokeWidth:
+                                                                      2,
+                                                                ),
+                                                          ),
+                                                        );
+                                                      }
 
-                                                        if (value ==
-                                                            'completed') {
-                                                          final wasCompleted =
-                                                              _completedList
+                                                      final descriptionText =
+                                                          snapshot.data ??
+                                                          'No description';
+
+                                                      return Text(
+                                                        descriptionText,
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        style: const TextStyle(
+                                                          fontSize: 14,
+                                                        ),
+                                                      );
+                                                    },
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 16.0,
+                                                  ),
+                                              child: Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Align(
+                                                      alignment:
+                                                          Alignment.centerLeft,
+                                                      child: IconButton(
+                                                        onPressed: () async {
+                                                          final title =
+                                                              books[index]
+                                                                  .title;
+                                                          final wasFav =
+                                                              _favouritesList
                                                                   .contains(
                                                                     title,
                                                                   );
-
                                                           setState(() {
-                                                            if (wasCompleted) {
-                                                              _completedList
+                                                            if (wasFav) {
+                                                              _favouritesList
                                                                   .remove(
                                                                     title,
                                                                   );
                                                             } else {
-                                                              _planningList
-                                                                  .remove(
-                                                                    title,
-                                                                  );
-                                                              _readingList
-                                                                  .remove(
-                                                                    title,
-                                                                  );
-                                                              _completedList
+                                                              _favouritesList
                                                                   .add(title);
                                                             }
                                                           });
+                                                          setSheetState(() {});
 
-                                                          setSheetState(() {});
                                                           await toggleBottom(
                                                             title,
-                                                            !wasCompleted,
-                                                            'completed',
+                                                            !wasFav,
+                                                            'favourites',
                                                           );
-                                                        } else if (value ==
-                                                            'planning') {
-                                                          final wasPlanned =
-                                                              _planningList
-                                                                  .contains(
-                                                                    title,
-                                                                  );
-                                                          setState(() {
-                                                            if (wasPlanned) {
-                                                              _planningList
-                                                                  .remove(
-                                                                    title,
-                                                                  );
-                                                            } else {
-                                                              _completedList
-                                                                  .remove(
-                                                                    title,
-                                                                  );
-                                                              _readingList
-                                                                  .remove(
-                                                                    title,
-                                                                  );
-                                                              _planningList.add(
-                                                                title,
-                                                              );
-                                                            }
-                                                          });
-                                                          setSheetState(() {});
-                                                          await toggleBottom(
-                                                            title,
-                                                            !wasPlanned,
-                                                            'plans',
-                                                          );
-                                                        } else if (value ==
-                                                            'reading') {
-                                                          final wasReading =
-                                                              _readingList
-                                                                  .contains(
-                                                                    title,
-                                                                  );
-                                                          setState(() {
-                                                            if (wasReading) {
-                                                              _readingList
-                                                                  .remove(
-                                                                    title,
-                                                                  );
-                                                            } else {
-                                                              _planningList
-                                                                  .remove(
-                                                                    title,
-                                                                  );
-                                                              _completedList
-                                                                  .remove(
-                                                                    title,
-                                                                  );
-                                                              _readingList.add(
-                                                                title,
-                                                              );
-                                                            }
-                                                          });
-                                                          setSheetState(() {});
-                                                          await toggleBottom(
-                                                            title,
-                                                            !wasReading,
-                                                            'reading',
-                                                          );
-                                                        }
-                                                      },
-                                                      itemBuilder: (context) => [
-                                                        PopupMenuItem(
-                                                          value: 'planning',
-                                                          child:
-                                                              _planningList
-                                                                  .contains(
-                                                                    books[index]
-                                                                        .title,
-                                                                  )
-                                                              ? Row(
-                                                                  mainAxisAlignment:
-                                                                      MainAxisAlignment
-                                                                          .spaceBetween,
-                                                                  children: [
-                                                                    Text(
-                                                                      'Plan to read',
-                                                                      style: TextStyle(
-                                                                        color: Theme.of(
-                                                                          context,
-                                                                        ).colorScheme.primaryContainer,
-                                                                      ),
-                                                                    ),
-                                                                    const Icon(
-                                                                      Icons
-                                                                          .check,
-                                                                      color: Colors
-                                                                          .deepPurple,
-                                                                    ),
-                                                                  ],
+                                                        },
+                                                        icon:
+                                                            _favouritesList
+                                                                .contains(
+                                                                  books[index]
+                                                                      .title,
                                                                 )
-                                                              : const Text(
-                                                                  'Plan to read',
-                                                                  style: TextStyle(
-                                                                    color: Colors
-                                                                        .white,
-                                                                  ),
-                                                                ),
+                                                            ? const Icon(
+                                                                Icons.star,
+                                                              )
+                                                            : const Icon(
+                                                                Icons
+                                                                    .star_outline,
+                                                              ),
+                                                        style: const ButtonStyle(
+                                                          elevation:
+                                                              WidgetStatePropertyAll<
+                                                                double
+                                                              >(0),
                                                         ),
-                                                        PopupMenuItem(
-                                                          value: 'reading',
-                                                          child:
-                                                              _readingList
-                                                                  .contains(
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  ElevatedButton(
+                                                    onPressed: () {
+                                                      Navigator.push(
+                                                        context,
+                                                        MaterialPageRoute<void>(
+                                                          builder: (context) =>
+                                                              Reader(
+                                                                path:
                                                                     books[index]
-                                                                        .title,
-                                                                  )
-                                                              ? Row(
-                                                                  mainAxisAlignment:
-                                                                      MainAxisAlignment
-                                                                          .spaceBetween,
-                                                                  children: [
-                                                                    Text(
-                                                                      'Reading',
-                                                                      style: TextStyle(
-                                                                        color: Theme.of(
-                                                                          context,
-                                                                        ).colorScheme.primaryContainer,
-                                                                      ),
-                                                                    ),
-                                                                    const Icon(
-                                                                      Icons
-                                                                          .check,
-                                                                      color: Colors
-                                                                          .deepPurple,
-                                                                    ),
-                                                                  ],
-                                                                )
-                                                              : const Text(
-                                                                  'Reading',
-                                                                  style: TextStyle(
-                                                                    color: Colors
-                                                                        .white,
-                                                                  ),
-                                                                ),
-                                                        ),
-                                                        PopupMenuItem(
-                                                          value: 'completed',
-                                                          child:
-                                                              _completedList
-                                                                  .contains(
+                                                                        .path,
+                                                                cover:
                                                                     books[index]
-                                                                        .title,
-                                                                  )
-                                                              ? Row(
-                                                                  mainAxisAlignment:
-                                                                      MainAxisAlignment
-                                                                          .spaceBetween,
-                                                                  children: [
-                                                                    Text(
-                                                                      'Completed',
-                                                                      style: TextStyle(
-                                                                        color: Theme.of(
-                                                                          context,
-                                                                        ).colorScheme.primaryContainer,
-                                                                      ),
-                                                                    ),
-                                                                    const Icon(
-                                                                      Icons
-                                                                          .check,
-                                                                      color: Colors
-                                                                          .deepPurple,
-                                                                    ),
-                                                                  ],
-                                                                )
-                                                              : const Text(
-                                                                  'Completed',
-                                                                  style: TextStyle(
-                                                                    color: Colors
-                                                                        .white,
-                                                                  ),
-                                                                ),
+                                                                        .cover,
+                                                              ),
                                                         ),
-                                                      ],
+                                                      );
+                                                    },
+                                                    style: const ButtonStyle(
+                                                      elevation:
+                                                          WidgetStatePropertyAll<
+                                                            double
+                                                          >(1),
+                                                    ),
+                                                    child: const Text(
+                                                      'Read',
+                                                      style: TextStyle(
+                                                        fontSize: 16,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  Expanded(
+                                                    child: Align(
+                                                      alignment:
+                                                          Alignment.centerRight,
+                                                      child: Text(
+                                                        books[index].chapters
+                                                            .toString(),
+                                                      ),
                                                     ),
                                                   ),
                                                 ],
                                               ),
-                                              Text(
-                                                books[index].title,
-                                                textAlign: TextAlign.center,
-                                                style: const TextStyle(
-                                                  fontSize: 23,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                              Text(
-                                                books[index].author,
-                                                textAlign: TextAlign.center,
-                                                style: const TextStyle(
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.w300,
-                                                ),
-                                              ),
-                                              Expanded(
-                                                flex: 1,
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsetsGeometry.only(
-                                                        top: 8.0,
-                                                      ),
-                                                  child: SingleChildScrollView(
-                                                    scrollDirection:
-                                                        Axis.vertical,
-                                                    child: FutureBuilder<String>(
-                                                      future: loadDescription(
-                                                        books[index].title,
-                                                        _descriptionCache,
-                                                      ),
-                                                      builder: (context, snapshot) {
-                                                        if (snapshot
-                                                                .connectionState ==
-                                                            ConnectionState
-                                                                .waiting) {
-                                                          return const Center(
-                                                            child: SizedBox(
-                                                              width: 24,
-                                                              height: 24,
-                                                              child:
-                                                                  CircularProgressIndicator(
-                                                                    strokeWidth:
-                                                                        2,
-                                                                  ),
-                                                            ),
-                                                          );
-                                                        }
-
-                                                        final descriptionText =
-                                                            snapshot.data ??
-                                                            'No description';
-
-                                                        return Text(
-                                                          descriptionText,
-                                                          textAlign:
-                                                              TextAlign.center,
-                                                          style:
-                                                              const TextStyle(
-                                                                fontSize: 14,
-                                                              ),
-                                                        );
-                                                      },
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 16.0,
-                                                    ),
-                                                child: Row(
-                                                  children: [
-                                                    Expanded(
-                                                      child: Align(
-                                                        alignment: Alignment
-                                                            .centerLeft,
-                                                        child: IconButton(
-                                                          onPressed: () async {
-                                                            final title =
-                                                                books[index]
-                                                                    .title;
-                                                            final wasFav =
-                                                                _favouritesList
-                                                                    .contains(
-                                                                      title,
-                                                                    );
-                                                            setState(() {
-                                                              if (wasFav) {
-                                                                _favouritesList
-                                                                    .remove(
-                                                                      title,
-                                                                    );
-                                                              } else {
-                                                                _favouritesList
-                                                                    .add(title);
-                                                              }
-                                                            });
-                                                            setSheetState(
-                                                              () {},
-                                                            );
-
-                                                            await toggleBottom(
-                                                              title,
-                                                              !wasFav,
-                                                              'favourites',
-                                                            );
-                                                          },
-                                                          icon:
-                                                              _favouritesList
-                                                                  .contains(
-                                                                    books[index]
-                                                                        .title,
-                                                                  )
-                                                              ? const Icon(
-                                                                  Icons.star,
-                                                                )
-                                                              : const Icon(
-                                                                  Icons
-                                                                      .star_outline,
-                                                                ),
-                                                          style: const ButtonStyle(
-                                                            elevation:
-                                                                WidgetStatePropertyAll<
-                                                                  double
-                                                                >(0),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    ElevatedButton(
-                                                      onPressed: () {
-                                                        Navigator.push(
-                                                          context,
-                                                          MaterialPageRoute<
-                                                            void
-                                                          >(
-                                                            builder:
-                                                                (
-                                                                  context,
-                                                                ) => Reader(
-                                                                  path:
-                                                                      books[index]
-                                                                          .path,
-                                                                  cover:
-                                                                      books[index]
-                                                                          .cover,
-                                                                ),
-                                                          ),
-                                                        );
-                                                      },
-                                                      style: const ButtonStyle(
-                                                        elevation:
-                                                            WidgetStatePropertyAll<
-                                                              double
-                                                            >(1),
-                                                      ),
-                                                      child: const Text(
-                                                        'Read',
-                                                        style: TextStyle(
-                                                          fontSize: 16,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    Expanded(
-                                                      child: Align(
-                                                        alignment: Alignment
-                                                            .centerRight,
-                                                        child: Text(
-                                                          books[index].chapters
-                                                              .toString(),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                      },
-                                    );
-                                  },
-                                );
-                              },
-                              child: Column(
-                                spacing: 2.0,
-                                children: [
-                                  books[index].cover != null
-                                      ? Expanded(
-                                          child: ClipRRect(
-                                            borderRadius: BorderRadius.circular(
-                                              8.0,
                                             ),
-                                            child: Image.memory(
-                                              books[index].cover!,
-                                              fit: BoxFit.contain,
-                                              cacheWidth: 300,
-                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
+                              );
+                            },
+                            child: Column(
+                              spacing: 2.0,
+                              children: [
+                                books[index].cover != null
+                                    ? Expanded(
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            8.0,
                                           ),
-                                        )
-                                      : const Icon(Icons.book, size: 48),
-                                  Text(
+                                          child: Image.memory(
+                                            books[index].cover!,
+                                            fit: BoxFit.cover,
+                                            cacheWidth: 300,
+                                          ),
+                                        ),
+                                      )
+                                    : const Icon(Icons.book, size: 48),
+                                SizedBox(
+                                  height: 50,
+                                  child: Text(
                                     books[index].title,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     textAlign: TextAlign.center,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                  },
                 ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      TextButton(
-                        onPressed: () {
-                          setState(() {
-                            if (_isOnLowerTab == 'favourites') {
-                              _isOnLowerTab = '';
-                            } else {
-                              _isOnLowerTab = 'favourites';
-                            }
-                          });
-                        },
-                        style: TextButton.styleFrom(
-                          backgroundColor: _isOnLowerTab == 'favourites'
-                              ? Theme.of(context).colorScheme.primaryContainer
-                              : Colors.transparent,
+                Positioned(
+                  bottom: 5.0,
+                  left: 16.0,
+                  right: 16.0,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(25.0),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 13, sigmaY: 7),
+                      child: Container(
+                        constraints: const BoxConstraints(
+                          minHeight: 45,
+                          maxHeight: 45,
                         ),
-                        child: const Text('Favourites'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          setState(() {
-                            if (_isOnLowerTab == 'planning') {
-                              _isOnLowerTab = '';
-                            } else {
-                              _isOnLowerTab = 'planning';
-                            }
-                          });
-                        },
-                        style: TextButton.styleFrom(
-                          backgroundColor: _isOnLowerTab == 'planning'
-                              ? Theme.of(context).colorScheme.primaryContainer
-                              : Colors.transparent,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8.0,
+                          vertical: 4.0,
                         ),
-                        child: const Text('Plan to Read'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          setState(() {
-                            if (_isOnLowerTab == 'reading') {
-                              _isOnLowerTab = '';
-                            } else {
-                              _isOnLowerTab = 'reading';
-                            }
-                          });
-                        },
-                        style: TextButton.styleFrom(
-                          backgroundColor: _isOnLowerTab == 'reading'
-                              ? Theme.of(context).colorScheme.primaryContainer
-                              : Colors.transparent,
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surface
+                              .withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(25.0),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            width: 1.0,
+                          ),
                         ),
-                        child: const Text('Reading'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          setState(() {
-                            if (_isOnLowerTab == 'completed') {
-                              _isOnLowerTab = '';
-                            } else {
-                              _isOnLowerTab = 'completed';
-                            }
-                          });
-                        },
-                        style: TextButton.styleFrom(
-                          backgroundColor: _isOnLowerTab == 'completed'
-                              ? Theme.of(context).colorScheme.primaryContainer
-                              : Colors.transparent,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    if (_isOnLowerTab == 'favourites') {
+                                      _isOnLowerTab = '';
+                                    } else {
+                                      _isOnLowerTab = 'favourites';
+                                    }
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  backgroundColor: _isOnLowerTab == 'favourites'
+                                      ? Theme.of(context)
+                                            .colorScheme
+                                            .primaryContainer
+                                      : Colors.transparent,
+                                ),
+                                child: const Text('Favourites'),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    if (_isOnLowerTab == 'plans') {
+                                      _isOnLowerTab = '';
+                                    } else {
+                                      _isOnLowerTab = 'plans';
+                                    }
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  backgroundColor: _isOnLowerTab == 'plans'
+                                      ? Theme.of(context)
+                                            .colorScheme
+                                            .primaryContainer
+                                      : Colors.transparent,
+                                ),
+                                child: const Text('Plan to Read'),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    if (_isOnLowerTab == 'reading') {
+                                      _isOnLowerTab = '';
+                                    } else {
+                                      _isOnLowerTab = 'reading';
+                                    }
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  backgroundColor: _isOnLowerTab == 'reading'
+                                      ? Theme.of(context)
+                                            .colorScheme
+                                            .primaryContainer
+                                      : Colors.transparent,
+                                ),
+                                child: const Text('Reading'),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    if (_isOnLowerTab == 'completed') {
+                                      _isOnLowerTab = '';
+                                    } else {
+                                      _isOnLowerTab = 'completed';
+                                    }
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  backgroundColor: _isOnLowerTab == 'completed'
+                                      ? Theme.of(context)
+                                            .colorScheme
+                                            .primaryContainer
+                                      : Colors.transparent,
+                                ),
+                                child: const Text('Completed'),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    if (_isOnLowerTab == 'dropped') {
+                                      _isOnLowerTab = '';
+                                    } else {
+                                      _isOnLowerTab = 'dropped';
+                                    }
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  backgroundColor: _isOnLowerTab == 'dropped'
+                                      ? Theme.of(context)
+                                            .colorScheme
+                                            .primaryContainer
+                                      : Colors.transparent,
+                                ),
+                                child: const Text('Dropped'),
+                              ),
+                            ],
+                          ),
                         ),
-                        child: const Text('Completed'),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ],
             ),
             const Center(child: Text('Listen')),
-            const Center(child: Text('Discover')),
+            GridView.builder(
+              itemCount: _sites.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 3,
+              ),
+              padding: const EdgeInsets.all(8),
+              itemBuilder: (BuildContext context, int index) {
+                return Card(
+                  child: InkWell(
+                    child: Column(
+                      children: [Image.network(""), Text(_sites[index])],
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
         bottomNavigationBar: NavigationBar(
+          height: 65,
           selectedIndex: _selectedIndex,
           onDestinationSelected: onTabTapped,
           indicatorShape: RoundedRectangleBorder(

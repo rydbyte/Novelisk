@@ -6,9 +6,10 @@ ThemeData buildTheme(Brightness brightness, String? fontFamily) {
     useMaterial3: true,
     colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: brightness),
     fontFamily: fontFamily,
-    appBarTheme: const AppBarTheme(
+    appBarTheme: AppBarTheme(
       scrolledUnderElevation: 0,
       elevation: 0.0,
+      backgroundColor: Colors.black.withOpacity(0.2),
       toolbarHeight: 64,
     ),
     searchBarTheme: const SearchBarThemeData(
