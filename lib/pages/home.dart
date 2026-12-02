@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:html/parser.dart' as parser;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -152,6 +153,11 @@ Future<BookInfo> _parseSingleBook(String filePath) async {
     chapters = (await ref.getChapters()).length;
   } catch (e) {
     debugPrint('title failed: $e');
+    final archive = ZipDecoder().decodeBytes(bytes);
+    chapters = archive.files.where((file) {
+      final name = file.name.toLowerCase();
+      return file.isFile && (name.endsWith('.html') || name.endsWith('.xhtml'));
+    }).length;
   }
 
   try {
@@ -205,6 +211,34 @@ Future<List<BookInfo>> loadBooks() async {
     );
   }
   return results;
+}
+
+Future<List<Map<String, String>>> extractData(String url) async {
+  final response = await http.Client().get(
+    Uri.parse('https://$url.com/library'),
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    },
+  );
+  var document = parser.parse(response.body);
+  final List<Map<String, String>> listToReturn = [];
+  var grid = document.getElementsByClassName('catalog-grid');
+  for (final data in grid) {
+    for (final article in data.children) {
+      listToReturn.add({
+        'title':
+            article.attributes['data-t'] ??
+            article.querySelector('.card-title')?.text.trim() ??
+            '',
+        'author': article.attributes['data-a'] ?? '',
+        'coverUrl': article.attributes['data-bg'] ?? '',
+        'id': article.attributes['data-id'] ?? '',
+        'year': article.attributes['data-d'] ?? '',
+        'volumes': article.attributes['data-v'] ?? '',
+      });
+    }
+  }
+  return listToReturn;
 }
 
 class BookInfo {
@@ -481,7 +515,6 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
                       itemCount: books.length,
                       itemBuilder: (context, index) => Center(
                         child: Card(
-                          clipBehavior: .hardEdge,
                           child: InkWell(
                             onTap: () {
                               showModalBottomSheet(
@@ -541,6 +574,15 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
                                                     icon: const Icon(
                                                       Icons.more_vert,
                                                     ),
+                                                    shape:
+                                                        const RoundedSuperellipseBorder(
+                                                          borderRadius:
+                                                              BorderRadius.all(
+                                                                Radius.circular(
+                                                                  10.0,
+                                                                ),
+                                                              ),
+                                                        ),
                                                     onSelected: (value) async {
                                                       final title =
                                                           books[index].title;
@@ -1054,12 +1096,79 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
                 crossAxisCount: 3,
                 mainAxisSpacing: 3,
               ),
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.only(
+                top: 95.0,
+                left: 8.0,
+                right: 8.0,
+                bottom: 65.0,
+              ),
               itemBuilder: (BuildContext context, int index) {
                 return Card(
                   child: InkWell(
                     child: Column(
-                      children: [Image.network(""), Text(_sites[index])],
+                      children: [
+                        const Icon(Icons.language, size: 48),
+                        TextButton(
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) {
+                                  return Scaffold(
+                                    appBar: AppBar(title: Text(_sites[index])),
+                                    body: FutureBuilder<List<Map<String, String>>>(
+                                      future: extractData(_sites[index]),
+                                      builder: (context, snapshot) {
+                                        if (snapshot.connectionState ==
+                                            ConnectionState.waiting) {
+                                          return const Center(
+                                            child: CircularProgressIndicator(),
+                                          );
+                                        }
+
+                                        final books = snapshot.data!;
+                                        return GridView.builder(
+                                          gridDelegate:
+                                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                                crossAxisCount: 5,
+                                              ),
+                                          itemCount: books.length,
+                                          itemBuilder: (context, gridIndex) {
+                                            final book = books[gridIndex];
+                                            return InkWell(
+                                              onTap: () {},
+                                              child: Card(
+                                                child: Column(
+                                                  children: [
+                                                    Image.network(
+                                                      book['coverUrl']!,
+                                                    ),
+                                                    Text(book['title']!),
+                                                    Text(book['author']!),
+                                                    Row(
+                                                      mainAxisAlignment:
+                                                          MainAxisAlignment
+                                                              .spaceBetween,
+                                                      children: [
+                                                        Text(book['volumes']!),
+                                                        Text(book['year']!),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        );
+                                      },
+                                    ),
+                                  );
+                                },
+                              ),
+                            );
+                          },
+                          child: Text(_sites[index]),
+                        ),
+                      ],
                     ),
                   ),
                 );
@@ -1079,7 +1188,7 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
               icon: _currentButtonSelected == 0
                   ? const Icon(Icons.book)
                   : const Icon(Icons.book_outlined),
-              label: 'Books',
+              label: 'Library',
             ),
             NavigationDestination(
               icon: _currentButtonSelected == 1

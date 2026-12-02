@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:epubx/epubx.dart' hide Image;
+import 'package:archive/archive.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 
 // ignore: depend_on_referenced_packages
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:path/path.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 
@@ -48,34 +51,59 @@ class _Reader extends State<Reader> {
     try {
       book = await EpubReader.readBook(bytes);
     } catch (_) {
-      final bookRef = await EpubReader.openBook(bytes);
-      final chapterRefs = await bookRef.getChapters();
+      try {
+        final bookRef = await EpubReader.openBook(bytes);
+        final chapterRefs = await bookRef.getChapters();
 
-      final List<EpubChapter> chapters = [];
-      for (final ref in chapterRefs) {
-        final htmlContent = await ref.readHtmlContent();
-        chapters.add(
-          EpubChapter()
-            ..Title = ref.Title
-            ..HtmlContent = htmlContent,
-        );
-      }
-
-      final content = EpubContent();
-      if (bookRef.Content?.Images != null) {
-        for (final entry in bookRef.Content!.Images!.entries) {
-          final imageBytes = await entry.value.readContentAsBytes();
-          content.Images![entry.key] = EpubByteContentFile()
-            ..Content = imageBytes
-            ..FileName = entry.key;
+        final List<EpubChapter> chapters = [];
+        for (final ref in chapterRefs) {
+          final htmlContent = await ref.readHtmlContent();
+          chapters.add(
+            EpubChapter()
+              ..Title = ref.Title
+              ..HtmlContent = htmlContent,
+          );
         }
-      }
 
-      book = EpubBook()
-        ..Title = bookRef.Title
-        ..Author = bookRef.Author
-        ..Chapters = chapters
-        ..Content = content;
+        final content = EpubContent();
+        if (bookRef.Content?.Images != null) {
+          for (final entry in bookRef.Content!.Images!.entries) {
+            final imageBytes = await entry.value.readContentAsBytes();
+            content.Images![entry.key] = EpubByteContentFile()
+              ..Content = imageBytes
+              ..FileName = entry.key;
+          }
+        }
+
+        book = EpubBook()
+          ..Title = bookRef.Title
+          ..Author = bookRef.Author
+          ..Chapters = chapters
+          ..Content = content;
+      } catch (_) {
+        final archive = ZipDecoder().decodeBytes(bytes);
+        final List<EpubChapter> chapters = [];
+
+        for (final file in archive.files) {
+          if (file.isFile &&
+              (file.name.toLowerCase().endsWith('.html') ||
+                  file.name.toLowerCase().endsWith('.xhtml'))) {
+            final html = utf8.decode(file.content, allowMalformed: true);
+            chapters.add(
+              EpubChapter()
+                ..Title = file.name
+                    .split('/')
+                    .last
+                    .replaceAll(RegExp(r'\.[^.]+$'), '')
+                ..HtmlContent = html,
+            );
+          }
+        }
+
+        book = EpubBook()
+          ..Title = widget.path.split('/').last
+          ..Chapters = chapters;
+      }
     }
 
     if (mounted) {
@@ -96,7 +124,7 @@ class _Reader extends State<Reader> {
     await _flutterTts.setLanguage('en-US');
     await _flutterTts.setSpeechRate(0.5);
     await _flutterTts.setVolume(1.0);
-    await _flutterTts.setPitch(1.0);
+    await _flutterTts.setPitch(2.0);
 
     _flutterTts.setStartHandler(() {
       setState(() => _ttsState = TtsState.playing);
@@ -311,8 +339,14 @@ class _Reader extends State<Reader> {
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(20.0),
                                   ),
+                                  leading: IconButton(
+                                    icon: const Icon(Icons.arrow_back),
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(),
+                                  ),
                                   title: Row(
-                                    spacing: 15.0,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
                                       Expanded(
                                         child: Text(
@@ -322,6 +356,7 @@ class _Reader extends State<Reader> {
                                         ),
                                       ),
                                       IconButton(
+                                        visualDensity: VisualDensity.compact,
                                         onPressed: () async {
                                           final text = _book
                                               ?.Chapters![_selectedIndex]
@@ -351,6 +386,71 @@ class _Reader extends State<Reader> {
                                               : Icons.volume_up_outlined,
                                         ),
                                       ),
+                                      PopupMenuButton<String>(
+                                        padding: EdgeInsets.zero,
+                                        position: PopupMenuPosition.over,
+                                        shape: const RoundedSuperellipseBorder(
+                                          borderRadius: BorderRadius.all(
+                                            Radius.circular(10.0),
+                                          ),
+                                        ),
+                                        icon: const Icon(Icons.more_vert),
+                                        itemBuilder: (context) => [
+                                          PopupMenuItem(
+                                            onTap: () {
+                                              showDialog(
+                                                context: context,
+                                                builder:
+                                                    (BuildContext context) {
+                                                      return Dialog(
+                                                        child: Column(
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          children: [
+                                                            TextButton(
+                                                              onPressed: () {},
+                                                              child: const Text(
+                                                                'Default',
+                                                              ),
+                                                            ),
+                                                            TextButton(
+                                                              onPressed: () {},
+                                                              child: const Text(
+                                                                'Nord',
+                                                              ),
+                                                            ),
+                                                            TextButton(
+                                                              onPressed: () {},
+                                                              child: const Text(
+                                                                'Dracula',
+                                                              ),
+                                                            ),
+                                                            TextButton(
+                                                              onPressed: () {},
+                                                              child: const Text(
+                                                                'Nord',
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      );
+                                                    },
+                                              );
+                                            },
+                                            child: const Text('Themes'),
+                                          ),
+                                          PopupMenuItem(
+                                            onTap: () {},
+                                            child: const Text('Visual Options'),
+                                          ),
+                                          PopupMenuItem(
+                                            onTap: () {},
+                                            child: const Text(
+                                              'Control Options',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -360,7 +460,7 @@ class _Reader extends State<Reader> {
                         ),
                       ),
                       Positioned(
-                        bottom: 20.0,
+                        bottom: 10.0,
                         left: 15.0,
                         right: 15.0,
                         child: AnimatedSlide(
@@ -372,14 +472,6 @@ class _Reader extends State<Reader> {
                             child: BackdropFilter(
                               filter: ImageFilter.blur(sigmaX: 13, sigmaY: 7),
                               child: Container(
-                                constraints: const BoxConstraints(
-                                  minHeight: 45,
-                                  maxHeight: 45,
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8.0,
-                                  vertical: 4.0,
-                                ),
                                 decoration: BoxDecoration(
                                   color: Theme.of(context).colorScheme.surface
                                       .withValues(alpha: 0.2),
@@ -389,72 +481,159 @@ class _Reader extends State<Reader> {
                                     width: 1.0,
                                   ),
                                 ),
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceEvenly,
+                                child: Column(
                                   children: [
-                                    Expanded(
-                                      child: Slider(
-                                        min: 1.0,
-                                        max: _book!.Chapters!.length + .0,
-                                        value: _selectedIndex + 1,
-                                        divisions: _book!.Chapters!.length - 1,
-                                        onChangeStart: (value) {
-                                          setState(() {
-                                            _isScrolling = true;
-                                          });
-                                        },
-                                        onChangeEnd: (value) {
-                                          setState(() {
-                                            _isScrolling = false;
-                                          });
-                                        },
-                                        onChanged: (double value) {
-                                          setState(() {
-                                            _selectedIndex = (value - 1)
-                                                .round();
-                                            _pageController.animateToPage(
-                                              (value - 1).round(),
-                                              duration: const Duration(
-                                                milliseconds: 250,
-                                              ),
-                                              curve: Curves.easeInOut,
-                                            );
-                                          });
-                                        },
-                                      ),
-                                    ),
                                     Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
                                       children: [
                                         IconButton(
-                                          onPressed: () async {
-                                            setState(() {
-                                              if (_fontScale < 2) {
-                                                _fontScale += .1;
-                                              }
-                                            });
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            if (_selectedIndex > 0) {
+                                              _pageController.animateToPage(
+                                                _selectedIndex - 1,
+                                                duration: const Duration(
+                                                  milliseconds: 250,
+                                                ),
+                                                curve: Curves.easeInOut,
+                                              );
+                                            }
                                           },
-                                          icon: const Icon(
-                                            Icons.arrow_upward_outlined,
-                                          ),
+                                          icon: const Icon(Icons.remove),
                                         ),
-                                        Text(
-                                          '${(_fontScale * 100).toStringAsFixed(0)}%',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
+                                        Expanded(
+                                          child: Slider(
+                                            min: 0.0,
+                                            max: _book!.Chapters!.length
+                                                .toDouble(),
+                                            value: (_selectedIndex.toDouble()),
+                                            divisions:
+                                                _book!.Chapters!.length > 1
+                                                ? _book!.Chapters!.length - 1
+                                                : 1,
+                                            onChangeStart: (value) {
+                                              setState(() {
+                                                _isScrolling = true;
+                                              });
+                                            },
+                                            onChangeEnd: (value) {
+                                              setState(() {
+                                                _isScrolling = false;
+                                              });
+                                            },
+                                            onChanged: (double value) {
+                                              final newIndex = value.round();
+                                              setState(() {
+                                                _selectedIndex = newIndex;
+                                              });
+                                              _pageController.animateToPage(
+                                                newIndex,
+                                                duration: const Duration(
+                                                  milliseconds: 250,
+                                                ),
+                                                curve: Curves.easeInOut,
+                                              );
+                                            },
                                           ),
                                         ),
                                         IconButton(
-                                          onPressed: () async {
-                                            setState(() {
-                                              if (_fontScale > 1) {
-                                                _fontScale -= .1;
-                                              }
-                                            });
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            if (_selectedIndex + 1 <
+                                                _book!.Chapters!.length) {
+                                              _pageController.animateToPage(
+                                                _selectedIndex + 1,
+                                                duration: const Duration(
+                                                  milliseconds: 250,
+                                                ),
+                                                curve: Curves.easeInOut,
+                                              );
+                                            }
                                           },
-                                          icon: const Icon(
-                                            Icons.arrow_downward_outlined,
-                                          ),
+                                          icon: const Icon(Icons.add),
+                                        ),
+                                      ],
+                                    ),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceEvenly,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Builder(
+                                              builder: (innerContext) {
+                                                return IconButton(
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  onPressed: () {
+                                                    final scaffold =
+                                                        Scaffold.of(
+                                                          innerContext,
+                                                        );
+                                                    if (scaffold.isDrawerOpen) {
+                                                      Navigator.of(innerContext)
+                                                          .pop();
+                                                    } else {
+                                                      scaffold.openDrawer();
+                                                    }
+                                                  },
+                                                  icon: const Icon(
+                                                    Icons.list_alt,
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                            IconButton(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              onPressed: () {},
+                                              icon: const Icon(
+                                                Icons
+                                                    .screen_lock_rotation_outlined,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        Row(
+                                          children: [
+                                            IconButton(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              onPressed: () async {
+                                                setState(() {
+                                                  if (_fontScale < 2) {
+                                                    _fontScale += .05;
+                                                  }
+                                                });
+                                              },
+                                              icon: const Icon(
+                                                Icons.arrow_upward_outlined,
+                                              ),
+                                              padding: EdgeInsets.zero,
+                                            ),
+                                            Text(
+                                              '${_fontScale.toStringAsFixed(2)}x',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            IconButton(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              onPressed: () async {
+                                                setState(() {
+                                                  if (_fontScale > .5) {
+                                                    _fontScale -= .05;
+                                                  }
+                                                });
+                                              },
+                                              icon: const Icon(
+                                                Icons.arrow_downward_outlined,
+                                              ),
+                                              padding: EdgeInsets.zero,
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
@@ -466,6 +645,35 @@ class _Reader extends State<Reader> {
                         ),
                       ),
                     ],
+                  ),
+                  drawer: Drawer(
+                    width: 280,
+                    child: ListView(
+                      children: [
+                        DrawerHeader(
+                          child: Column(
+                            children: [
+                              Text(_book!.Title!),
+                              const Text('Table of Contents'),
+                            ],
+                          ),
+                        ),
+                        for (int i = 0; i < _book!.Chapters!.length; i++)
+                          ListTile(
+                            selected: _selectedIndex == i,
+                            title: Text(
+                              _book!.Chapters![i].Title ?? 'Chapter ${i + 1}',
+                            ),
+                            onTap: () {
+                              setState(() {
+                                _selectedIndex = i;
+                              });
+                              _pageController.jumpToPage(i);
+                              Navigator.of(context).pop();
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                   bottomNavigationBar: BottomAppBar(
                     elevation: 0,

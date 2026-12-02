@@ -18,5 +18,10 @@ ThemeData buildTheme(Brightness brightness, String? fontFamily) {
     navigationBarTheme: const NavigationBarThemeData(
       labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
     ),
+    sliderTheme: const SliderThemeData(
+      trackHeight: 5.0,
+      overlayShape: RoundSliderOverlayShape(overlayRadius: 10.0),
+      thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6.0),
+    ),
   );
 }
