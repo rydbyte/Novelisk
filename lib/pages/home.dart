@@ -4,7 +4,6 @@ import 'dart:isolate';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:html/parser.dart' as parser;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -16,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'settings.dart';
 import 'reader.dart';
+import 'discover.dart';
 
 Future<void> toggleBottom(String name, bool toggle, String type) async {
   final prefs = await SharedPreferences.getInstance();
@@ -213,34 +213,6 @@ Future<List<BookInfo>> loadBooks() async {
   return results;
 }
 
-Future<List<Map<String, String>>> extractData(String url) async {
-  final response = await http.Client().get(
-    Uri.parse('https://$url.com/library'),
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    },
-  );
-  var document = parser.parse(response.body);
-  final List<Map<String, String>> listToReturn = [];
-  var grid = document.getElementsByClassName('catalog-grid');
-  for (final data in grid) {
-    for (final article in data.children) {
-      listToReturn.add({
-        'title':
-            article.attributes['data-t'] ??
-            article.querySelector('.card-title')?.text.trim() ??
-            '',
-        'author': article.attributes['data-a'] ?? '',
-        'coverUrl': article.attributes['data-bg'] ?? '',
-        'id': article.attributes['data-id'] ?? '',
-        'year': article.attributes['data-d'] ?? '',
-        'volumes': article.attributes['data-v'] ?? '',
-      });
-    }
-  }
-  return listToReturn;
-}
-
 class BookInfo {
   final String path;
   final String title;
@@ -274,7 +246,7 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
   String _isOnLowerTab = '';
 
   final Map<String, dynamic> _descriptionCache = {};
-  final List<String> _sites = ['novelRoll', 'lnori'];
+  final List<String> _sites = ['lnori', 'novelRoll'];
   late final Future<List<BookInfo>> _bookList;
   late final List _favouritesList;
   late final List _planningList;
@@ -1105,69 +1077,17 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
               itemBuilder: (BuildContext context, int index) {
                 return Card(
                   child: InkWell(
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) => discover(index: index),
+                        ),
+                      );
+                    },
                     child: Column(
                       children: [
                         const Icon(Icons.language, size: 48),
-                        TextButton(
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) {
-                                  return Scaffold(
-                                    appBar: AppBar(title: Text(_sites[index])),
-                                    body: FutureBuilder<List<Map<String, String>>>(
-                                      future: extractData(_sites[index]),
-                                      builder: (context, snapshot) {
-                                        if (snapshot.connectionState ==
-                                            ConnectionState.waiting) {
-                                          return const Center(
-                                            child: CircularProgressIndicator(),
-                                          );
-                                        }
-
-                                        final books = snapshot.data!;
-                                        return GridView.builder(
-                                          gridDelegate:
-                                              const SliverGridDelegateWithFixedCrossAxisCount(
-                                                crossAxisCount: 5,
-                                              ),
-                                          itemCount: books.length,
-                                          itemBuilder: (context, gridIndex) {
-                                            final book = books[gridIndex];
-                                            return InkWell(
-                                              onTap: () {},
-                                              child: Card(
-                                                child: Column(
-                                                  children: [
-                                                    Image.network(
-                                                      book['coverUrl']!,
-                                                    ),
-                                                    Text(book['title']!),
-                                                    Text(book['author']!),
-                                                    Row(
-                                                      mainAxisAlignment:
-                                                          MainAxisAlignment
-                                                              .spaceBetween,
-                                                      children: [
-                                                        Text(book['volumes']!),
-                                                        Text(book['year']!),
-                                                      ],
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            );
-                                          },
-                                        );
-                                      },
-                                    ),
-                                  );
-                                },
-                              ),
-                            );
-                          },
-                          child: Text(_sites[index]),
-                        ),
+                        Text(_sites[index]),
                       ],
                     ),
                   ),

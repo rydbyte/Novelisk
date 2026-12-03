@@ -12,7 +12,6 @@ import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 
 // ignore: depend_on_referenced_packages
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:path/path.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 
