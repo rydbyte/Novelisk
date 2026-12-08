@@ -12,10 +12,12 @@ import 'package:archive/archive.dart';
 import 'package:epubx/epubx.dart' hide Image;
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
 
 import 'settings.dart';
 import 'reader.dart';
 import 'discover.dart';
+import 'notes.dart';
 
 Future<void> toggleBottom(String name, bool toggle, String type) async {
   final prefs = await SharedPreferences.getInstance();
@@ -28,6 +30,14 @@ Future<void> toggleBottom(String name, bool toggle, String type) async {
   }
 
   await prefs.setStringList(type, list);
+}
+
+Future<List<String>> loadNotes() async {
+  final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+
+  return manifest.listAssets().where((String key) {
+    return key.startsWith('assets/notes/');
+  }).toList();
 }
 
 Future<List<String>> loadStatus(String status) async {
@@ -397,6 +407,7 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
           onPageChanged: onPageChanged,
           controller: _controller,
           children: [
+            // Book Library
             Stack(
               children: [
                 FutureBuilder<List<BookInfo>>(
@@ -1061,7 +1072,66 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
                 ),
               ],
             ),
-            const Center(child: Text('Listen')),
+            // Notes Area
+            Stack(
+              children: [
+                FutureBuilder(
+                  future: loadNotes(),
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError ||
+                        !snapshot.hasData ||
+                        snapshot.data!.isEmpty) {
+                      return const Center(child: Text('No notes yet'));
+                    }
+
+                    final notes = snapshot.data;
+                    return ListView.builder(
+                      itemCount: notes!.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        return TextButton(
+                          onPressed: () {},
+                          child: Text(
+                            notes[index].replaceFirst('assets/notes', ''),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+                Positioned(
+                  bottom: 5.0,
+                  left: 10.0,
+                  right: 290.0,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(25.0),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 13, sigmaY: 7),
+                      child: Container(
+                        constraints: const BoxConstraints(
+                          minHeight: 55,
+                          maxHeight: 55,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surface
+                              .withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(25.0),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            width: 1.0,
+                          ),
+                        ),
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {},
+                          icon: const Icon(Icons.add),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            // Web Scrapping sites
             GridView.builder(
               itemCount: _sites.length,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -1112,9 +1182,9 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
             ),
             NavigationDestination(
               icon: _currentButtonSelected == 1
-                  ? const Icon(Icons.library_music)
-                  : const Icon(Icons.library_music_outlined),
-              label: 'Music',
+                  ? const Icon(Icons.note_alt)
+                  : const Icon(Icons.note_alt_outlined),
+              label: 'Notes',
             ),
             NavigationDestination(
               icon: _currentButtonSelected == 2
