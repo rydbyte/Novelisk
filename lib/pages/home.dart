@@ -33,11 +33,16 @@ Future<void> toggleBottom(String name, bool toggle, String type) async {
 }
 
 Future<List<String>> loadNotes() async {
-  final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+  final dir = await getApplicationDocumentsDirectory();
+  List<String> returnList = [];
+  await for (var file in Directory(dir.path).list()) {
+    final fileName = path.basename(file.path);
+    if (fileName.endsWith('.txt') && fileName.startsWith('specnotes')) {
+      returnList.add(file.path);
+    }
+  }
 
-  return manifest.listAssets().where((String key) {
-    return key.startsWith('assets/notes/');
-  }).toList();
+  return returnList;
 }
 
 Future<List<String>> loadStatus(String status) async {
@@ -158,8 +163,8 @@ Future<BookInfo> _parseSingleBook(String filePath) async {
 
   try {
     final ref = await EpubReader.openBook(bytes);
-    ref.Title?.trim() != null ? title = ref.Title!.trim() : title;
-    ref.Author != null ? author = ref.Author! : author = author;
+    title = ref.Title!.trim();
+    ref.Author != null ? author = ref.Author! : author;
     chapters = (await ref.getChapters()).length;
   } catch (e) {
     debugPrint('title failed: $e');
@@ -1083,15 +1088,68 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
                         snapshot.data!.isEmpty) {
                       return const Center(child: Text('No notes yet'));
                     }
-
                     final notes = snapshot.data;
                     return ListView.builder(
                       itemCount: notes!.length,
                       itemBuilder: (BuildContext context, int index) {
-                        return TextButton(
-                          onPressed: () {},
-                          child: Text(
-                            notes[index].replaceFirst('assets/notes', ''),
+                        return Padding(
+                          padding: const EdgeInsets.only(left: 8, right: 8),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(25.0),
+                            onTap: () async {
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (context) =>
+                                      Notes(existing: notes[index]),
+                                ),
+                              );
+                              setState(() {});
+                            },
+                            child: SizedBox(
+                              height: 60,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 10,
+                                  right: 10,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          path
+                                              .basenameWithoutExtension(
+                                                notes[index],
+                                              )
+                                              .replaceFirst('specnotes', ''),
+                                          style: const TextStyle(fontSize: 22),
+                                        ),
+                                        const Text(
+                                          'Last Edited: ',
+                                          style: TextStyle(fontSize: 12),
+                                        ),
+                                      ],
+                                    ),
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () async {
+                                        final file = File(notes[index]);
+                                        if (await file.exists()) {
+                                          await file.delete();
+                                          setState(() {});
+                                        }
+                                      },
+                                      icon: const Icon(Icons.delete_forever),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
                         );
                       },
@@ -1122,7 +1180,15 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
                         ),
                         child: IconButton(
                           visualDensity: VisualDensity.compact,
-                          onPressed: () {},
+                          onPressed: () async {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (context) => const Notes(existing: ''),
+                              ),
+                            );
+                            setState(() {});
+                          },
                           icon: const Icon(Icons.add),
                         ),
                       ),
