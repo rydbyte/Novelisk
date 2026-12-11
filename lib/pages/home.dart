@@ -859,22 +859,19 @@ class _Home extends State<Home> with AutomaticKeepAliveClientMixin {
                                                     ),
                                                   ),
                                                   ElevatedButton(
-                                                    onPressed: () {
-                                                      Navigator.push(
-                                                        context,
-                                                        MaterialPageRoute<void>(
-                                                          builder: (context) =>
-                                                              Reader(
-                                                                path:
-                                                                    books[index]
-                                                                        .path,
-                                                                cover:
-                                                                    books[index]
-                                                                        .cover,
-                                                              ),
-                                                        ),
-                                                      );
-                                                    },
+                                                    onPressed: () => Navigator.push(
+                                                      context,
+                                                      MaterialPageRoute<void>(
+                                                        builder: (context) =>
+                                                            Reader(
+                                                              path: books[index]
+                                                                  .path,
+                                                              cover:
+                                                                  books[index]
+                                                                      .cover,
+                                                            ),
+                                                      ),
+                                                    ),
                                                     style: const ButtonStyle(
                                                       elevation:
                                                           WidgetStatePropertyAll<

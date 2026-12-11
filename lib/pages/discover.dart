@@ -162,9 +162,7 @@ class _Discover extends State<discover> {
                           mainAxisAlignment: .center,
                           children: [
                             TextButton(
-                              onPressed: () {
-                                book['download']();
-                              },
+                              onPressed: () => book['download'](),
                               child: const Text('Download'),
                             ),
                           ],
